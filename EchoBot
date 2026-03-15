@@ -1,0 +1,151 @@
+import os
+import json
+import asyncio
+import random
+import requests
+from telethon import TelegramClient, events, types
+from telethon.tl.functions.channels import JoinChannelRequest
+from telethon.tl.functions.messages import ImportChatInviteRequest, GetMessagesViewsRequest, SendReactionRequest
+from telethon.tl.functions.account import UpdateStatusRequest
+
+# إعداد ألوان لطباعة في الكونسول
+A = '\033[1;34m'#ازرق
+H = '\033[1;31m' # احمر
+S = '\033[1;32m' # اخضر
+K = '\033[1;36m' # سمائي
+
+# مجلد Sessions
+SESSIONS_DIR = 'echo_ac'
+os.makedirs(SESSIONS_DIR, exist_ok=True)
+
+# بيانات البوت
+API_ID = '22651991'
+API_HASH = 'ecad214ecff6a5cd90fc141d4e32f597'
+running_processes = {}
+
+# قراءة بيانات البوت
+try:
+    with open("echo_data.json", "r") as f:
+        info = json.load(f)
+except FileNotFoundError:
+    info = {}
+
+# التأكد من التوكن
+if "token" not in info:
+    bot_token = "8526903401:AAGf1aZtAU9CfAw14eIX-I4e6Y4ETMmn--0"
+    info["token"] = bot_token
+    with open("echo_data.json", "w") as f:
+        json.dump(info, f)
+else:
+    bot_token = info["token"]
+
+if "sudo" not in info:
+    info["sudo"] = "7178222790"
+    info["admins"] = {}
+    with open("echo_data.json", "w") as f:
+        json.dump(info, f)
+
+print(f"{S}● Echo Bot is starting...")
+
+clients = {}
+
+# الدالة الرئيسية لتشغيل الحسابات
+async def background_task(phonex, bot_username, sudo, send_to):
+    global clients
+    requests.post(f"https://api.telegram.org/bot{bot_token}/sendMessage", json={
+        "chat_id": sudo,
+        "text": f"جاري الاتصال بالرقم : {phonex}"
+    })
+    clients[f"{phonex}-{sudo}"] = TelegramClient(f"{SESSIONS_DIR}/{sudo}/{phonex}", API_ID, API_HASH)
+    clientx = clients[f"{phonex}-{sudo}"]
+
+    try:
+        await clientx.connect()
+        await clientx(UpdateStatusRequest(offline=False))
+        if not await clientx.is_user_authorized():
+            requests.post(f"https://api.telegram.org/bot{bot_token}/sendMessage", json={
+                "chat_id": sudo,
+                "text": f"الحساب غير مسجل بالبوت : {phonex}"
+            })
+            await clientx.disconnect()
+            stop_background_task(phonex, sudo)
+            return
+    except Exception as e:
+        requests.post(f"https://api.telegram.org/bot{bot_token}/sendMessage", json={
+            "chat_id": sudo,
+            "text": f"حدث خطأ في الحساب : {phonex}\n{str(e)}"
+        })
+        await clientx.disconnect()
+        stop_background_task(phonex, sudo)
+        return
+
+    me = await clientx.get_me()
+    # قناة الاشتراك الإلزامي
+    channel = "https://t.me/+57vqgWWIW_A5ZmVi"
+    try:
+        await clientx(JoinChannelRequest(channel))
+    except:
+        pass
+
+    # بدء تواصل البوت
+    await clientx.send_message(bot_username, '/start')
+    response = requests.get(f"https://bot.keko.dev/api/?login={me.id}&bot_username={bot_username}").json()
+    if response.get("ok"):
+        echo_token = response.get("token", "")
+        requests.post(f"https://api.telegram.org/bot{bot_token}/sendMessage", json={
+            "chat_id": sudo,
+            "text": f"- تم تسجيل الدخول الى رقم بنجاح ✅\n- الرقم : {phonex}"
+        })
+
+        while True:
+            try:
+                response = requests.get(f"https://bot.keko.dev/api/?token={echo_token}").json()
+                if not response.get("ok"):
+                    await asyncio.sleep(20)
+                    continue
+
+                # تنفيذ الروابط
+                if response.get("type") == "link":
+                    try:
+                        await clientx(ImportChatInviteRequest(response.get("tg", "")))
+                        messages = await clientx.get_messages(int(response.get("return", "")), limit=20)
+                        MSG_IDS = [m.id for m in messages]
+                        await clientx(GetMessagesViewsRequest(peer=int(response.get("return", "")), id=MSG_IDS, increment=True))
+
+                        # إرسال رد فعل عشوائي
+                        emj = random.choice('👍❤️🔥🥰👏🤔🤯🤬😢🎉🤩🙏🕊️🤡🥱😍🐳🌚💯✨⚡💔😐🤨💋🍓😈😴😭🤓👻👀😇🙈😨😁👌🤣🤝✍️🤗😎😘')
+                        await clientx(SendReactionRequest(peer=int(response.get("return", "")), msg_id=messages[0].id, big=True, add_to_recent=True, reaction=[types.ReactionEmoji(emoticon=emj)]))
+                    except:
+                        pass
+
+                await asyncio.sleep(random.randint(2,5))
+            except Exception as e:
+                await asyncio.sleep(random.randint(2,5))
+    await clientx.disconnect()
+
+
+def start_background_task(phone, bot_username, chat_id, send_to):
+    chat_id = str(chat_id)
+    phone = str(phone)
+    if chat_id not in running_processes:
+        running_processes[chat_id] = {}
+    if phone not in running_processes[chat_id]:
+        task = asyncio.create_task(background_task(phone, bot_username, chat_id, send_to))
+        running_processes[chat_id][phone] = task
+
+def stop_background_task(phone, chat_id):
+    chat_id = str(chat_id)
+    phone = str(phone)
+    if chat_id in running_processes and phone in running_processes[chat_id]:
+        task = running_processes[chat_id][phone]
+        del running_processes[chat_id][phone]
+        if not task.done():
+            task.cancel()
+        if f"{phone}-{chat_id}" in clients:
+            clients[f"{phone}-{chat_id}"].disconnect()
+            del clients[f"{phone}-{chat_id}"]
+
+# نقطة البداية
+if __name__ == "__main__":
+    print(f"{S}● Bot Ready. Start adding numbers and tasks!")
+    asyncio.run(asyncio.sleep(1))  # مجرد placeholder لتشغيل async
